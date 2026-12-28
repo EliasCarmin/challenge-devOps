@@ -159,3 +159,125 @@ No es obligatorio, pero **se valorará mucho** y puede marcar la diferencia en l
 Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 
 ¡Muchos éxitos! 🚀
+
+## Mi solución
+
+### Arquitectura
+
+### Ejecución local
+
+### Docker
+
+### Kubernetes
+
+### Troubleshooting
+
+Los manifiestos de la carpeta broken-deployment/ fueron aplicados en el namespace devops-test. Los problemas fueron diagnosticados y corregidos progresivamente hasta conseguir que todos los pods quedaran listos y que los endpoints /health, /ready y /reports respondieran correctamente a través del Service.
+
+Error 1: pods de la API no están listos
+Síntoma
+El Deployment de la API reports-api crea dos pods, pero ninguno está listo para recibir tráfico.
+
+Comandos utilizados
+kubectl get all -n devops-test
+kubectl get pods -n devops-test
+Evidencia
+Al listar los recursos principales de carga de trabajo y red, se observa que ambos pods están en READY 0/1 con estado ImagePullBackOff. No pudieron descargar la imagen.
+
+Causa
+La imagen configurada en el Deployment de la API es reports-api:v0. La imagen creada y que se debe utilizar es reports-api:v1.
+
+Corrección
+Se actualizó el Deployment de la api con la imagen correcta.
+
+Error 2: variable de entorno de la dirección de MongoDB
+Síntoma
+Después de cambiar a la imagen correcta, se despliegan los cambios, pero los pods quedan en estado CrashLoopBackOff. Se descarga la imagen, pero por alguna razón no logran permanecer en estado Running.
+
+Comandos utilizados
+kubectl logs reports-api-647857d75d-mtpkf -n devops-test --previous
+
+Evidencia
+Los logs de la ejecución anterior al reinicio muestran:
+throw new Error('Falta la variable de entorno MONGODB_URI');
+
+Causa
+En configmap.yaml, la variable declarada es MONGO_URL, cuando debe ser MONGODB_URI.
+
+Error 3: manifiesto incorrecto en readinessProbe
+Síntoma
+Los pods están en estado Running, pero con READY 0/1. Cuando se invoca el método /ready, el resultado devuelve ready.
+
+Comandos utilizados
+kubectl get pods -n devops-test
+kubectl describe pod reports-api-647857d75d-2plhs -n devops-test
+Invoke-RestMethod http://localhost:3000/ready
+
+Evidencia
+Events:
+  Type     Reason     Age                  From               Message
+  ----     ------     ----                 ----               -------
+  Normal   Scheduled  41m                  default-scheduler  Successfully assigned devops-test/reports-api-647857d75d-2plhs to kambista-dev-control-plane
+  Normal   Pulled     41m                  kubelet            spec.containers{reports-api}: Container image "reports-api:v1" already present on machine and can be accessed by the pod
+  Normal   Created    41m                  kubelet            spec.containers{reports-api}: Container created
+  Normal   Started    41m                  kubelet            spec.containers{reports-api}: Container started
+  Warning  Unhealthy  82s (x261 over 41m)  kubelet            spec.containers{reports-api}: Readiness probe failed: HTTP probe failed with statuscode: 404
+
+Causa
+En deployment.yaml, el readinessProbe está declarado en /readiness, mientras que el endpoint correcto de la aplicación es /ready.
+
+Error 4: puertos incoherentes
+Síntoma
+No se establece correctamente el port-forward, se inicia pero las msolicitudes fallan por que el service reenvía el tráfico al puerto 8080, donde la app no está esuchando
+
+Comandos utilizados
+kubectl port-forward service/reports-api 3000:80 -n devops-test
+
+Evidencia
+Resultado del comando:
+Forwarding from 127.0.0.1:3000 -> 8080
+Forwarding from [::1]:3000 -> 8080
+Handling connection for 3000
+E1228 10:24:49.556212 12180 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 3000 -> 8080: error forwarding port 8080 to pod 945417605bf2cffa8551faf6ac49a86ba9ada191de83a281502f756684523b60, uid : failed to execute portforward in network namespace \"/var/run/netns/cni-3fde2fd6-d238-0302-a9ba-5326c994d5b8\": failed to connect to localhost:8080 inside namespace \"945417605bf2cffa8551faf6ac49a86ba9ada191de83a281502f756684523b60\", IPv4: dial tcp4 127.0.0.1:8080: connect: connection refused IPv6 dial tcp6 [::1]:8080: connect: connection refused"
+
+Causa
+En service.yaml, el targetPort está configurado con el puerto 8080, pero la API escucha en el puerto 3000.
+
+Corrección
+En service.yaml, se corrigió el targetPort de 8080 a 3000.
+
+Error 5: MongoDB no tiene almacenamiento persistente
+Síntoma
+El almacenamiento es efímero y no conserva los reportes cuando se eliminan los pods.
+
+Comandos utilizados
+kubectl get pvc -n devops-test
+Evidencia
+Al observar mongodb.yaml, se identifican dos recursos: un Service y un Deployment. Falta un recurso PersistentVolumeClaim. El comando para listar los PVC confirma que no existe ninguno en el namespace.
+
+Causa
+En mongodb.yaml no está configurado el almacenamiento persistente.
+
+Corrección
+Se agregó un recurso de tipo PersistentVolumeClaim en mongodb.yaml.
+
+Verificación final
+
+- Todos los pods están en estado `Running` y `Ready`.
+- Los deployments tienen todas sus réplicas disponibles.
+- El PVC de MongoDB está en estado `Bound`.
+- `GET /health` responde `200` a través del Service.
+- `GET /ready` responde `200` a través del Service.
+- Un reporte permanece almacenado después de recrear el pod de MongoDB.
+
+### CI/CD
+
+### Rollback
+
+### Observabilidad
+
+### Despliegue en GCP
+
+### Costos estimados
+
+### Decisiones técnicas
