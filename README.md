@@ -163,15 +163,37 @@ Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 ## Mi solución
 
 ### Arquitectura
+La solución implementa una API REST (reports-api) desplegada en Kubernetes mediante un flujo automatizado de CI/CD:
+
+Desarrollo local: El desarrollador realiza cambios o fusiones de ramas y ejecuta git push hacia GitHub.
+CI/CD (GitHub Actions): El workflow valida el código (npm test y npm run lint), construye la imagen Docker versionada (docker build) y la publica en Artifact Registry.
+Despliegue (Skaffold + GKE): Skaffold renderiza y despliega los manifiestos de Kubernetes en un clúster GKE Standard zonal (us-central1-a).
+Runtime en GCP: Dentro del clúster se ejecutan los pods de reports-api (expuestos mediante un Service tipo LoadBalancer) y MongoDB con almacenamiento persistente (PersistentVolumeClaim / Persistent Disk). Los reportes generados se almacenan en un bucket privado de Cloud Storage autenticado mediante Workload Identity.
+Diagrama de arquitectura: https://drive.google.com/file/d/1yB8j-ktzZuXeNsj2dPcsYsEGygFJbn7I/view?usp=sharing
 
 ### Ejecución local
 
 ### Docker
+- Imagen base: node:24-alpine para tener una imagen ligera
+- Seguridad y Producción: Instalación con npm ci --omit=dev (sin dependencias), ejecución como usuario no root (usuario node) y arranque con node src/server.js
+- Contexto Limpio: .dockerignore excluye .env .git pruebas y documentación
+- Construcción local: Docker build -t reports-api:v1 .
 
 ### Kubernetes
+- Manifiestos en el directorio k8s/base: Organizados con kustomize para separar la configuración base (local/kind) del entorno GCP
+- Recursos para reports-api:
+1. Namescape: Kambista
+2. Configmap
+3. Deployment
+4. Service
+- Recursos para mongodb:
+1. Deployment
+2. Service
+3. PersistentColumeClaim
+- Resiliencia: Probes de liveness(Health) y readiness(Ready)
+- Automatización: Se utiliza skaffold.yaml para la orquestación de construcción, renderizado, despliegue y verificación dentro del clúster
 
 ### Troubleshooting
-
 Los manifiestos de la carpeta broken-deployment/ fueron aplicados en el namespace devops-test. Los problemas fueron diagnosticados y corregidos progresivamente hasta conseguir que todos los pods quedaran listos y que los endpoints /health, /ready y /reports respondieran correctamente a través del Service.
 
 Error 1: pods de la API no están listos
@@ -279,5 +301,16 @@ Verificación final
 ### Despliegue en GCP
 
 ### Costos estimados
+Los costos presentados corresponden a una estimación referencial elaborada en la calculadora oficial de GCP (con un techo estimado de $92.23 USD según la configuración cotizada). El gasto real dependerá de las horas que permanezcan activos el clúster y el Load Balancer.
+
+Supuestos principales:
+
+Región / Zona: us-central1
+
+GKE Standard zonal: 1 clúster + 1 nodo
+
+Almacenamiento y red: Discos persistentes estándar (boot disk + PVC de MongoDB), 1 Load Balancer externo, Artifact Registry, Cloud Storage regional y Cloud Logging con volumen bajo.
+
+Estimación en GCP Pricing Calculator: https://cloud.google.com/products/calculator?dl=CjhDaVF4Wm1ZNE1ESmlNeTB5TXpRMExUUXhNMkl0T1dJeVlTMDBZelJtTkdZMU1UVm1ZVEVRQVE9PRAPGiRGMzBFRkRDNy03NDA4LTQzMUYtQUVFNy0wQjJDM0U0MzU1MzA
 
 ### Decisiones técnicas
