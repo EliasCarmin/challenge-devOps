@@ -12,9 +12,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
-    name: Test, lint and build
+    name: Test, lint and container build
     runs-on: ubuntu-latest
     timeout-minutes: 10
 

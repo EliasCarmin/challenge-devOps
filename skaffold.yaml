@@ -28,4 +28,11 @@ verify:
       command:
         - /bin/sh
         - -c
-        - curl --fail --silent --show-error http://reports-api.kambista.svc.cluster.local:3000/health
+        - >-
+          curl --fail --silent --show-error
+          http://reports-api.kambista.svc.cluster.local:3000/health
+          &&
+          curl --fail --silent --show-error
+          http://reports-api.kambista.svc.cluster.local:3000/ready
+    executionMode:
+      kubernetesCluster: {}
