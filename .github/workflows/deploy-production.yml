@@ -1,0 +1,23 @@
+name: Deploy production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    uses: ./.github/workflows/deploy-reusable.yml
+    with:
+      service_name: reports-api
+      environment: production
+    secrets: inherit
