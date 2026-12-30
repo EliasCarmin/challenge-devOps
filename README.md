@@ -294,7 +294,40 @@ Verificación final
 
 ### CI/CD
 
+La automatización se implementó con GitHub Actions mediante cuatro workflows:
+
+- quality.yml: ejecuta npm ci, pruebas, lint y construcción de la imagen Docker en pushes a main, "feature/**`", "fix/**" y pull requests.
+- deploy-reusable.yml: workflow reutilizable que recibe service_name y environment, valida que el ambiente sea qa o production, publica una imagen versionada, crea un clúster kind temporal, renderiza y valida los manifiestos con Skaffold, despliega y ejecuta pruebas de humo.
+- deploy-qa.yml: llama al workflow reutilizable en pushes a "feature/**" y "fix/**", además de admitir ejecución manual.
+- deploy-production.yml: llama al workflow reutilizable en pushes a main, además de admitir ejecución manual.
+
+Las imágenes se publican en GitHub Container Registry con una versión incremental basada en el número de ejecución (`v1`, `v2`, etc.). El pipeline no utiliza la etiqueta `latest`. Cada clúster kind de QA o producción es temporal y existe únicamente durante la ejecución del runner.
+
+Evidencias:
+
+- [Quality exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/52783640502).
+- [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/52783640645).
+- Imagen de QA publicada como reports-api:v1 en GitHub Container Registry.
+- El enlace de producción se añadirá después de integrar esta rama en main del fork.
+
+La ejecución manual con workflow_dispatch estará disponible desde la rama predeterminada cuando los workflows sean integrados en main. El workflow reutilizable no aparece como opción independiente porque se invoca mediante workflow_call.
+
 ### Rollback
+
+Se contemplan dos mecanismos:
+
+1. **Rollback rápido de Kubernetes:** consultar el historial y regresar a la revisión anterior.
+
+   ```bash
+   kubectl rollout history deployment/reports-api -n kambista
+   kubectl rollout undo deployment/reports-api -n kambista
+   kubectl rollout status deployment/reports-api -n kambista
+   bash scripts/verify-deployment.sh kambista reports-api reports-api 3000 3000
+   ```
+
+2. **Redespliegue auditable:** seleccionar una etiqueta previamente publicada, como `v1`, actualizar explícitamente la imagen y verificar el rollout y los endpoints. Este método conserva una referencia clara de la versión recuperada y es el recomendado para los despliegues automatizados.
+
+El rollback local fue probado cambiando de reports-api:v1 a reports-api:v2 y ejecutando posteriormente kubectl rollout undo. El Deployment regresó a reports-api:v1; "/health" y "/ready" respondieron correctamente después de la recuperación.
 
 ### Observabilidad
 
