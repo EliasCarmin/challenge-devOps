@@ -333,6 +333,101 @@ El rollback local fue probado cambiando de reports-api:v1 a reports-api:v2 y eje
 
 ### Despliegue en GCP
 
+La solución se desplegó en un clúster GKE Standard zonal con los siguientes recursos:
+
+- Proyecto: `kambista challenge devops` (`kambista-challenge-devops`).
+- Región y zona: `us-central1` / `us-central1-a`.
+- Clúster: `kambista-devops`.
+- Artifact Registry: `kambista-devops-callenge`.
+- Bucket: `kambista-devops-challenge-storage`.
+- Google Service Account: `reports-api-gsa`.
+
+Las APIs necesarias se habilitaron mediante la CLI de Google Cloud:
+
+```powershell
+gcloud services enable `
+  container.googleapis.com `
+  artifactregistry.googleapis.com `
+  storage.googleapis.com `
+  cloudresourcemanager.googleapis.com `
+  iam.googleapis.com `
+  iamcredentials.googleapis.com `
+  sts.googleapis.com `
+  serviceusage.googleapis.com `
+  --project=$env:PROJECT_ID
+```
+
+El overlay `k8s/overlays/gcp` configura dos réplicas de la API, un Service `LoadBalancer`, un PVC de `10Gi` para MongoDB y un Kubernetes Service Account vinculado con la GSA mediante Workload Identity. La aplicación accede al bucket sin archivos de claves JSON estáticas.
+
+Los recursos persistentes y de bajo costo son Artifact Registry, las imágenes versionadas, el bucket, la GSA, las políticas IAM y el presupuesto. GKE, el nodo, el LoadBalancer y los discos son recursos temporales que deben eliminarse al finalizar las pruebas para evitar costos innecesarios.
+
+#### Verificación funcional en GKE
+
+Se obtuvo la dirección temporal del LoadBalancer y se comprobaron los endpoints de salud:
+
+```powershell
+$API_IP = kubectl get service reports-api `
+  --namespace=kambista `
+  --output=jsonpath='{.status.loadBalancer.ingress[0].ip}'
+
+Invoke-RestMethod -Uri "http://$($API_IP):3000/health"
+Invoke-RestMethod -Uri "http://$($API_IP):3000/ready"
+```
+
+Resultado de la prueba realizada el 31 de diciembre de 2026:
+
+```text
+/health -> {"status":"ok"}
+/ready  -> {"status":"ready"}
+```
+
+Se creó un reporte mediante el endpoint público:
+
+```powershell
+$report = Invoke-RestMethod `
+  -Uri "http://$($API_IP):3000/reports" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body (@{
+    title = "Prueba GKE"
+    description = "Reporte creado desde GKE usando Workload Identity"
+  } | ConvertTo-Json)
+```
+
+La API respondió desde el ambiente de producción y devolvió una ubicación en Cloud Storage:
+
+```text
+id          : aa5d1e8d-5da6-46a1-92e8-69ab46a39997
+environment : production
+location    : gs://kambista-devops-challenge-storage/aa5d1e8d-5da6-46a1-92e8-69ab46a39997.json
+```
+
+Se verificaron la existencia y el contenido del objeto:
+
+```powershell
+gcloud storage ls $report.location
+gcloud storage cat $report.location
+```
+
+También se consultó el documento asociado en MongoDB:
+
+```powershell
+kubectl exec `
+  --namespace=kambista `
+  deployment/mongodb `
+  -- mongosh reports `
+  --quiet `
+  --eval "db.reports.findOne({id: '$($report.id)'})"
+```
+
+Cloud Storage y MongoDB contenían el mismo identificador. Esta prueba validó de extremo a extremo el LoadBalancer, las probes, la API, MongoDB con almacenamiento persistente, Cloud Storage y Workload Identity.
+
+Durante el primer despliegue, la API intentó conectarse antes de que MongoDB aceptara conexiones. La readiness probe respondió `503` y evitó enviar tráfico a los pods no preparados. Se agregó el init container `wait-for-mongodb` para que el contenedor principal arranque únicamente cuando el puerto de MongoDB esté disponible.
+
+#### Evidencia visual
+
+Las capturas de GKE, Artifact Registry, Cloud Storage y observabilidad se agregarán en `docs/images/`, sin incluir claves, tokens ni secretos.
+
 ### Costos estimados
 Los costos presentados corresponden a una estimación referencial elaborada en la calculadora oficial de GCP (con un techo estimado de $92.23 USD según la configuración cotizada). El gasto real dependerá de las horas que permanezcan activos el clúster y el Load Balancer.
 

@@ -13,6 +13,20 @@ spec:
       labels:
         app: reports-api
     spec:
+      initContainers:
+        - name: wait-for-mongodb
+          image: busybox:1.37.0
+          command:
+            - sh
+            - -c
+            - until nc -z mongodb 27017; do echo "Esperando a MongoDB..."; sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
       containers:
         - name: reports-api
           image: reports-api:v1
