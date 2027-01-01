@@ -315,10 +315,10 @@ Las imágenes se publican en GitHub Container Registry con una etiqueta inmutabl
 
 Evidencias:
 
-- [Quality exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53065227849).
-- [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53065227926).
-- Imagen de QA publicada en GitHub Container Registry; las nuevas ejecuciones usan etiquetas como `qa-v<run>-<attempt>`.
-- El enlace de producción se añadirá después de integrar esta rama en main del fork.
+- [Quality exitoso en `main`](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53071472378).
+- [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53067249758).
+- [Despliegue de producción exitoso en `main`](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53071472420).
+- Imagen de QA publicada en GitHub Container Registry; las nuevas ejecuciones usan etiquetas como `qa-v<run>-<attempt>` y `production-v<run>-<attempt>`.
 
 La ejecución manual con workflow_dispatch estará disponible desde la rama predeterminada cuando los workflows sean integrados en main. El workflow reutilizable no aparece como opción independiente porque se invoca mediante workflow_call.
 
