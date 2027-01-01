@@ -317,7 +317,8 @@ Evidencias:
 
 - [Quality exitoso en `main`](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53071472378).
 - [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53067249758).
-- [Despliegue de producción exitoso en `main`](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53071472420).
+- [Despliegue de producción exitoso en `main`](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53086172005).
+- [Rollback manual exitoso a `production-v2-1`](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53086518256).
 - Imagen de QA publicada en GitHub Container Registry; las nuevas ejecuciones usan etiquetas como `qa-v<run>-<attempt>` y `production-v<run>-<attempt>`.
 
 La ejecución manual con workflow_dispatch estará disponible desde la rama predeterminada cuando los workflows sean integrados en main. El workflow reutilizable no aparece como opción independiente porque se invoca mediante workflow_call.
