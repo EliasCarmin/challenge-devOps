@@ -173,6 +173,16 @@ Diagrama de arquitectura: https://drive.google.com/file/d/1yB8j-ktzZuXeNsj2dPcsY
 
 ### Ejecución local
 
+La API puede ejecutarse localmente con Node.js y una instancia accesible de MongoDB:
+
+```bash
+npm ci
+cp .dist.env .env
+npm start
+```
+
+Luego se comprueba con `curl http://localhost:3000/health` y `curl http://localhost:3000/ready`. Las pruebas automatizadas y el lint se ejecutan con `npm test` y `npm run lint`.
+
 ### Docker
 - Imagen base: node:24-alpine para tener una imagen ligera
 - Seguridad y Producción: Instalación con npm ci --omit=dev (sin dependencias), ejecución como usuario no root (usuario node) y arranque con node src/server.js
@@ -331,6 +341,32 @@ El rollback local fue probado cambiando de reports-api:v1 a reports-api:v2 y eje
 
 ### Observabilidad
 
+La observabilidad del clúster GKE se implementó con el chart oficial de Datadog desplegado mediante Helm. La configuración versionada se encuentra en `k8s/datadog-values.yaml`; la API key no se almacena en Git, sino en el Secret de Kubernetes `datadog-secret` dentro del namespace `datadog`.
+
+El Agent recopila métricas de Kubernetes y logs de los contenedores del namespace `kambista`. En GKE con Container-Optimized OS se deshabilitaron `systemProbe` y `discovery`, ya que esas funciones intentaban escribir cabeceras eBPF en `/usr/src`, una ruta de solo lectura en los nodos utilizados.
+
+Se creó el monitor `[GKE] reports-api con menos de 2 réplicas disponibles` con la consulta:
+
+```text
+avg(last_5m):avg:kubernetes_state.deployment.replicas_available{kube_namespace:kambista,kube_deployment:reports-api} < 2
+```
+
+El monitor notifica al canal de Slack `#kambista-devops-alerts` cuando el Deployment tiene menos de dos réplicas disponibles y cuando se recupera. La prueba controlada consistió en reducir `reports-api` a una réplica durante siete minutos y restaurarlo posteriormente:
+
+```powershell
+kubectl scale deployment/reports-api --namespace=kambista --replicas=1
+kubectl get deployment reports-api --namespace=kambista
+
+kubectl scale deployment/reports-api --namespace=kambista --replicas=2
+kubectl rollout status deployment/reports-api --namespace=kambista --timeout=5m
+```
+
+Datadog cambió a `Alert` mientras Kubernetes permaneció en `1/1` y Slack recibió la notificación de degradación. Después de restaurar el Deployment a `2/2` y completarse la ventana de evaluación de cinco minutos, el monitor regresó a `OK` y Slack recibió la recuperación.
+
+![Monitor de Datadog recuperado](docs/images/datadog-monitor-recovery.png)
+
+![Alerta y recuperación de Datadog en Slack](docs/images/slack-datadog-alert-recovery.png)
+
 ### Despliegue en GCP
 
 La solución se desplegó en un clúster GKE Standard zonal con los siguientes recursos:
@@ -426,7 +462,13 @@ Durante el primer despliegue, la API intentó conectarse antes de que MongoDB ac
 
 #### Evidencia visual
 
-Las capturas de GKE, Artifact Registry, Cloud Storage y observabilidad se agregarán en `docs/images/`, sin incluir claves, tokens ni secretos.
+Los recursos desplegados y la persistencia del reporte se documentan con capturas que no contienen claves, tokens ni secretos.
+
+![Workloads desplegados en GKE](docs/images/gke-workloads.png)
+
+![Imagen versionada en Artifact Registry](docs/images/artifact-registry.png)
+
+![Reporte almacenado en Cloud Storage](docs/images/cloud-storage-report.png)
 
 ### Costos estimados
 Los costos presentados corresponden a una estimación referencial elaborada en la calculadora oficial de GCP (con un techo estimado de $92.23 USD según la configuración cotizada). El gasto real dependerá de las horas que permanezcan activos el clúster y el Load Balancer.
