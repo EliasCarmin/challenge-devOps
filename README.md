@@ -315,9 +315,9 @@ Las imágenes se publican en GitHub Container Registry con una versión incremen
 
 Evidencias:
 
-- [Quality exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/52783640502).
-- [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/52783640645).
-- Imagen de QA publicada como reports-api:v1 en GitHub Container Registry.
+- [Quality exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53065227849).
+- [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53065227926).
+- Imagen de QA publicada en GitHub Container Registry con la etiqueta incremental correspondiente a la ejecución (`v6` en la validación más reciente).
 - El enlace de producción se añadirá después de integrar esta rama en main del fork.
 
 La ejecución manual con workflow_dispatch estará disponible desde la rama predeterminada cuando los workflows sean integrados en main. El workflow reutilizable no aparece como opción independiente porque se invoca mediante workflow_call.
@@ -344,6 +344,21 @@ El rollback local fue probado cambiando de reports-api:v1 a reports-api:v2 y eje
 La observabilidad del clúster GKE se implementó con el chart oficial de Datadog desplegado mediante Helm. La configuración versionada se encuentra en `k8s/datadog-values.yaml`; la API key no se almacena en Git, sino en el Secret de Kubernetes `datadog-secret` dentro del namespace `datadog`.
 
 El Agent recopila métricas de Kubernetes y logs de los contenedores del namespace `kambista`. En GKE con Container-Optimized OS se deshabilitaron `systemProbe` y `discovery`, ya que esas funciones intentaban escribir cabeceras eBPF en `/usr/src`, una ruta de solo lectura en los nodos utilizados.
+
+La instalación es reproducible sin incluir la API key en los valores de Helm:
+
+```bash
+kubectl create namespace datadog
+kubectl create secret generic datadog-secret \
+  --namespace datadog \
+  --from-literal=api-key="${DD_API_KEY}"
+
+helm repo add datadog https://helm.datadoghq.com
+helm repo update
+helm upgrade --install datadog datadog/datadog \
+  --namespace datadog \
+  --values k8s/datadog-values.yaml
+```
 
 Se creó el monitor `[GKE] reports-api con menos de 2 réplicas disponibles` con la consulta:
 
@@ -391,6 +406,32 @@ gcloud services enable `
   sts.googleapis.com `
   serviceusage.googleapis.com `
   --project=$env:PROJECT_ID
+```
+
+El clúster reproducible utilizado para la prueba fue GKE Standard zonal, con un solo nodo y Workload Identity habilitado:
+
+```bash
+gcloud container clusters create "kambista-devops" \
+  --project="kambista-challenge-devops" \
+  --zone="us-central1-a" \
+  --machine-type="e2-standard-2" \
+  --num-nodes=1 \
+  --disk-type="pd-standard" \
+  --disk-size="30" \
+  --workload-pool="kambista-challenge-devops.svc.id.goog" \
+  --release-channel=regular \
+  --enable-ip-alias \
+  --enable-shielded-nodes
+```
+
+Después de crear el clúster se autorizó a la Kubernetes Service Account para utilizar la Google Service Account:
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding \
+  "reports-api-gsa@kambista-challenge-devops.iam.gserviceaccount.com" \
+  --project="kambista-challenge-devops" \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="serviceAccount:kambista-challenge-devops.svc.id.goog[kambista/reports-api]"
 ```
 
 El overlay `k8s/overlays/gcp` configura dos réplicas de la API, un Service `LoadBalancer`, un PVC de `10Gi` para MongoDB y un Kubernetes Service Account vinculado con la GSA mediante Workload Identity. La aplicación accede al bucket sin archivos de claves JSON estáticas.
@@ -483,4 +524,26 @@ Almacenamiento y red: Discos persistentes estándar (boot disk + PVC de MongoDB)
 
 Estimación en GCP Pricing Calculator: https://cloud.google.com/products/calculator?dl=CjhDaVF4Wm1ZNE1ESmlNeTB5TXpRMExUUXhNMkl0T1dJeVlTMDBZelJtTkdZMU1UVm1ZVEVRQVE9PRAPGiRGMzBFRkRDNy03NDA4LTQzMUYtQUVFNy0wQjJDM0U0MzU1MzA
 
+#### Eliminación de recursos temporales
+
+Para detener los costos de GKE después de las pruebas se incluye `scripts/destroy-gke.sh`. El script elimina primero los namespaces `kambista` y `datadog`, permitiendo que Kubernetes libere el LoadBalancer y el PersistentVolume de MongoDB, y después elimina el clúster zonal:
+
+```bash
+PROJECT_ID=kambista-challenge-devops \
+CLUSTER_NAME=kambista-devops \
+CLUSTER_ZONE=us-central1-a \
+bash scripts/destroy-gke.sh
+```
+
+Al finalizar, el script lista reglas de forwarding, discos y direcciones para detectar recursos huérfanos. Se conservan intencionalmente Artifact Registry, las imágenes versionadas, Cloud Storage, la GSA y sus políticas IAM porque son recursos de bajo costo y sirven como evidencia de la solución.
+
+El 31 de diciembre de 2026 se ejecutó este procedimiento y se comprobó que no quedaron clústeres, instancias, reglas de forwarding, direcciones IP reservadas ni discos persistentes en el proyecto.
+
 ### Decisiones técnicas
+
+- Se utilizó Kustomize para mantener una base reutilizable y aplicar únicamente los cambios específicos de GCP mediante un overlay.
+- La disponibilidad se valida con probes de Kubernetes y un `initContainer` evita que la API arranque antes de que MongoDB acepte conexiones.
+- Workload Identity reemplaza las claves JSON estáticas para el acceso a Cloud Storage.
+- Las imágenes usan etiquetas versionadas; no se publica ni despliega `latest`.
+- Los recursos GKE son temporales y cuentan con un procedimiento de eliminación verificable; Artifact Registry y Cloud Storage se conservan como evidencia de bajo costo.
+- Datadog se configuró sin secretos versionados y con ajustes compatibles con Container-Optimized OS.
