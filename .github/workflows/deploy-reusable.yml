@@ -11,6 +11,11 @@ on:
         description: Target environment (qa or production)
         required: true
         type: string
+      image_tag:
+        description: Existing immutable image tag used for a manual rollback
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -60,17 +65,33 @@ jobs:
         env:
           SERVICE_NAME: ${{ inputs.service_name }}
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          REQUESTED_IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
           if [[ "${SERVICE_NAME}" != "reports-api" ]]; then
             echo "Invalid service name: ${SERVICE_NAME}" >&2
             exit 1
           fi
 
+          if [[ -n "${REQUESTED_IMAGE_TAG}" && "${TARGET_ENVIRONMENT}" != "production" ]]; then
+            echo "An existing image tag can only be used in production." >&2
+            exit 1
+          fi
+
+          if [[ -n "${REQUESTED_IMAGE_TAG}" && ! "${REQUESTED_IMAGE_TAG}" =~ ^production-v[0-9]+-[0-9]+$ ]]; then
+            echo "Invalid rollback tag: ${REQUESTED_IMAGE_TAG}" >&2
+            exit 1
+          fi
+
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          VERSION="${TARGET_ENVIRONMENT}-v${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          VERSION="${REQUESTED_IMAGE_TAG:-${TARGET_ENVIRONMENT}-v${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}}"
           IMAGE="ghcr.io/${OWNER}/${SERVICE_NAME}:${VERSION}"
+          ROLLBACK="false"
+          if [[ -n "${REQUESTED_IMAGE_TAG}" ]]; then
+            ROLLBACK="true"
+          fi
           echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
           echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+          echo "ROLLBACK=${ROLLBACK}" >> "${GITHUB_ENV}"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -80,9 +101,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and publish versioned image
+        if: env.ROLLBACK != 'true'
         run: |
           docker build --tag "${IMAGE}" .
           docker push "${IMAGE}"
+
+      - name: Pull existing image for rollback
+        if: env.ROLLBACK == 'true'
+        run: docker pull "${IMAGE}"
 
       - name: Create kind cluster
         uses: helm/kind-action@v1
@@ -167,5 +193,6 @@ jobs:
             echo "## Deployment ${TARGET_ENVIRONMENT}"
             echo "- Image: \`${IMAGE:-not-calculated}\`"
             echo "- Version: \`${VERSION:-not-calculated}\`"
+            echo "- Rollback: \`${ROLLBACK:-false}\`"
             echo "- Commit: \`${GITHUB_SHA}\`"
           } >> "${GITHUB_STEP_SUMMARY}"

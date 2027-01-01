@@ -335,7 +335,7 @@ Se contemplan dos mecanismos:
    bash scripts/verify-deployment.sh kambista reports-api reports-api 3000 3000
    ```
 
-2. **Redespliegue auditable manual:** seleccionar una etiqueta inmutable previamente publicada, como `qa-v6-1`, actualizar explícitamente la imagen con `kubectl set image` y verificar el rollout y los endpoints. El `workflow_dispatch` actual no recibe una versión antigua; automatizar este mecanismo requeriría añadir un input `image_tag` validado.
+2. **Rollback automatizado de producción:** ejecutar manualmente `Deploy production` e indicar en `image_tag` una etiqueta anterior, por ejemplo `production-v1-1`. El workflow descarga esa imagen inmutable, la despliega en un clúster `kind` temporal y verifica el rollout, `/health` y `/ready` sin reconstruirla.
 
 El rollback local fue probado cambiando de reports-api:v1 a reports-api:v2 y ejecutando posteriormente kubectl rollout undo. El Deployment regresó a reports-api:v1; "/health" y "/ready" respondieron correctamente después de la recuperación.
 
