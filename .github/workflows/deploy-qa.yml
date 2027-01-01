@@ -21,4 +21,3 @@ jobs:
     with:
       service_name: reports-api
       environment: qa
-    secrets: inherit

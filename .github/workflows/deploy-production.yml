@@ -20,4 +20,3 @@ jobs:
     with:
       service_name: reports-api
       environment: production
-    secrets: inherit

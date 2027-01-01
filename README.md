@@ -165,10 +165,10 @@ Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 ### Arquitectura
 La solución implementa una API REST (reports-api) desplegada en Kubernetes mediante un flujo automatizado de CI/CD:
 
-Desarrollo local: El desarrollador realiza cambios o fusiones de ramas y ejecuta git push hacia GitHub.
-CI/CD (GitHub Actions): El workflow valida el código (npm test y npm run lint), construye la imagen Docker versionada (docker build) y la publica en Artifact Registry.
-Despliegue (Skaffold + GKE): Skaffold renderiza y despliega los manifiestos de Kubernetes en un clúster GKE Standard zonal (us-central1-a).
-Runtime en GCP: Dentro del clúster se ejecutan los pods de reports-api (expuestos mediante un Service tipo LoadBalancer) y MongoDB con almacenamiento persistente (PersistentVolumeClaim / Persistent Disk). Los reportes generados se almacenan en un bucket privado de Cloud Storage autenticado mediante Workload Identity.
+Desarrollo local: El desarrollador realiza cambios o fusiones de ramas y ejecuta `git push` hacia GitHub.
+CI/CD obligatorio: GitHub Actions ejecuta pruebas y lint, publica la imagen versionada en GitHub Container Registry y usa Skaffold para desplegarla en un clúster `kind` temporal. Los ambientes `qa` y `production` se simulan dentro del workflow y se reflejan mediante `APP_ENV`.
+Bonus GCP: De forma separada al pipeline obligatorio, la imagen `v1` se publicó en Artifact Registry y se desplegó manualmente con el overlay `k8s/overlays/gcp` en un clúster GKE Standard zonal (`us-central1-a`).
+Runtime en GCP: Dentro del clúster se ejecutaron los pods de reports-api (expuestos mediante un Service tipo LoadBalancer) y MongoDB con almacenamiento persistente (PersistentVolumeClaim / Persistent Disk). Los reportes se almacenaron en un bucket privado de Cloud Storage autenticado mediante Workload Identity.
 Diagrama de arquitectura: https://drive.google.com/file/d/1yB8j-ktzZuXeNsj2dPcsYsEGygFJbn7I/view?usp=sharing
 
 ### Ejecución local
@@ -185,21 +185,21 @@ Luego se comprueba con `curl http://localhost:3000/health` y `curl http://localh
 
 ### Docker
 - Imagen base: node:24-alpine para tener una imagen ligera
-- Seguridad y Producción: Instalación con npm ci --omit=dev (sin dependencias), ejecución como usuario no root (usuario node) y arranque con node src/server.js
+- Seguridad y producción: instalación con `npm ci --omit=dev` (solo dependencias de producción), ejecución como usuario no root (`node`) y arranque con `node src/server.js`
 - Contexto Limpio: .dockerignore excluye .env .git pruebas y documentación
 - Construcción local: Docker build -t reports-api:v1 .
 
 ### Kubernetes
 - Manifiestos en el directorio k8s/base: Organizados con kustomize para separar la configuración base (local/kind) del entorno GCP
 - Recursos para reports-api:
-1. Namescape: Kambista
-2. Configmap
+1. Namespace: `kambista`
+2. ConfigMap
 3. Deployment
 4. Service
-- Recursos para mongodb:
+- Recursos para MongoDB:
 1. Deployment
 2. Service
-3. PersistentColumeClaim
+3. PersistentVolumeClaim
 - Resiliencia: Probes de liveness(Health) y readiness(Ready)
 - Automatización: Se utiliza skaffold.yaml para la orquestación de construcción, renderizado, despliegue y verificación dentro del clúster
 
@@ -311,13 +311,13 @@ La automatización se implementó con GitHub Actions mediante cuatro workflows:
 - deploy-qa.yml: llama al workflow reutilizable en pushes a "feature/**" y "fix/**", además de admitir ejecución manual.
 - deploy-production.yml: llama al workflow reutilizable en pushes a main, además de admitir ejecución manual.
 
-Las imágenes se publican en GitHub Container Registry con una versión incremental basada en el número de ejecución (`v1`, `v2`, etc.). El pipeline no utiliza la etiqueta `latest`. Cada clúster kind de QA o producción es temporal y existe únicamente durante la ejecución del runner.
+Las imágenes se publican en GitHub Container Registry con una etiqueta inmutable por ambiente, ejecución e intento (`qa-v6-1`, `production-v1-1`, etc.). Esto evita colisiones entre los workflows de QA y producción y también entre reintentos. El pipeline no utiliza `latest`. Cada clúster `kind` de QA o producción es temporal y existe únicamente durante la ejecución del runner.
 
 Evidencias:
 
 - [Quality exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53065227849).
 - [Despliegue de QA exitoso](https://github.com/EliasCarmin/challenge-devOps/actions/runs/53065227926).
-- Imagen de QA publicada en GitHub Container Registry con la etiqueta incremental correspondiente a la ejecución (`v6` en la validación más reciente).
+- Imagen de QA publicada en GitHub Container Registry; las nuevas ejecuciones usan etiquetas como `qa-v<run>-<attempt>`.
 - El enlace de producción se añadirá después de integrar esta rama en main del fork.
 
 La ejecución manual con workflow_dispatch estará disponible desde la rama predeterminada cuando los workflows sean integrados en main. El workflow reutilizable no aparece como opción independiente porque se invoca mediante workflow_call.
@@ -335,11 +335,22 @@ Se contemplan dos mecanismos:
    bash scripts/verify-deployment.sh kambista reports-api reports-api 3000 3000
    ```
 
-2. **Redespliegue auditable:** seleccionar una etiqueta previamente publicada, como `v1`, actualizar explícitamente la imagen y verificar el rollout y los endpoints. Este método conserva una referencia clara de la versión recuperada y es el recomendado para los despliegues automatizados.
+2. **Redespliegue auditable manual:** seleccionar una etiqueta inmutable previamente publicada, como `qa-v6-1`, actualizar explícitamente la imagen con `kubectl set image` y verificar el rollout y los endpoints. El `workflow_dispatch` actual no recibe una versión antigua; automatizar este mecanismo requeriría añadir un input `image_tag` validado.
 
 El rollback local fue probado cambiando de reports-api:v1 a reports-api:v2 y ejecutando posteriormente kubectl rollout undo. El Deployment regresó a reports-api:v1; "/health" y "/ready" respondieron correctamente después de la recuperación.
 
 ### Observabilidad
+
+Para el diagnóstico cotidiano, los recursos pueden inspeccionarse sin depender de nombres de pods históricos:
+
+```bash
+kubectl get deployments,pods,services,pvc -n kambista
+kubectl rollout status deployment/reports-api -n kambista
+kubectl logs deployment/reports-api -n kambista --all-pods=true
+kubectl logs deployment/reports-api -n kambista --all-pods=true --previous
+kubectl describe deployment/reports-api -n kambista
+kubectl get events -n kambista --sort-by=.metadata.creationTimestamp
+```
 
 La observabilidad del clúster GKE se implementó con el chart oficial de Datadog desplegado mediante Helm. La configuración versionada se encuentra en `k8s/datadog-values.yaml`; la API key no se almacena en Git, sino en el Secret de Kubernetes `datadog-secret` dentro del namespace `datadog`.
 
